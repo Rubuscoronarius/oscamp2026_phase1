@@ -324,28 +324,36 @@ class PerformanceDashboardTests(unittest.TestCase):
         # Both group tables show the newest date and hide the older one.
         self.assertIn('data-date="2026-09-20">', vcpu)
         self.assertIn('data-date="2026-09-19" hidden>', vcpu)
-    def test_perf_dashboard_table_isolates_groups_by_unit(self):
+    def test_perf_dashboard_table_isolates_same_metric_name_by_unit(self):
+        metric_name = "virtio-net-iperf3/forward/throughput"
         history = [
             {
                 "date": "2026-09-20",
                 "revision": "rev",
                 "metrics": [
-                    {"name": "vcpu-perf/blocks", "unit": "blocks/s", "value": 1.0},
-                    {"name": "vcpu-perf/cycles", "unit": "cycles", "value": 7.0},
+                    {"name": metric_name, "unit": "Mbps", "value": 495.0},
+                    {"name": metric_name, "unit": "Gbps", "value": 0.495},
                 ],
             }
         ]
         html = ci_perf_dashboard.render_dashboard("Benchmarks", history)
 
-        # The same prefix with a different unit is a separate chart group, so it
-        # becomes its own table rather than one merged table.
-        blocks = perf_table_group(html, "axvisor", "vcpu-perf", "blocks/s")
-        cycles = perf_table_group(html, "axvisor", "vcpu-perf", "cycles")
-        self.assertIn("<td>blocks</td>", blocks)
-        self.assertNotIn("cycles</td>", blocks)
-        self.assertIn("<td>cycles</td>", cycles)
-        self.assertNotIn("blocks</td>", cycles)
+        # Historical Mbps and current Gbps measurements keep the same metric
+        # name, but their units form separate chart groups.
+        mbps = perf_table_group(
+            html, "axvisor", "virtio-net-iperf3/forward", "Mbps"
+        )
+        gbps = perf_table_group(
+            html, "axvisor", "virtio-net-iperf3/forward", "Gbps"
+        )
+        self.assertIn('<td class="metric-value">495</td>', mbps)
+        self.assertNotIn('<td class="metric-value">0.495</td>', mbps)
+        self.assertIn('<td class="metric-value">0.495</td>', gbps)
+        self.assertNotIn('<td class="metric-value">495</td>', gbps)
+        self.assertIn('"data": [495.0]', html)
+        self.assertIn('"data": [0.495]', html)
         self.assertEqual(html.count('class="table-group"'), 2)
+
     def test_perf_dashboard_table_keeps_same_day_revisions(self):
         history = ci_perf_dashboard.update_history(
             [],

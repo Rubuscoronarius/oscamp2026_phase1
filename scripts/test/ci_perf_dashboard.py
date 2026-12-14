@@ -34,6 +34,7 @@ CHART_DESCRIPTIONS = {
         "vcpu-perf": "AxVisor 中 ArceOS guest 的 vCPU 工作吞吐量。",
         "ivshmem-bench/send": "AxVisor IVSHMEM 通道向 guest 发送数据的带宽。",
         "ivshmem-bench/receive": "AxVisor IVSHMEM 通道从 guest 接收数据的带宽。",
+        "virtio-net-iperf3": "AxVisor 双 Linux guest 经内置 virtio-net 的 iperf3 TCP 吞吐量（Gbps）。",
         "task-switch/avg_cycles": "AxVisor 任务切换的平均 CPU cycles。",
     },
     "starry": {
@@ -129,9 +130,9 @@ def update_history(
     return updated
 
 
-def entry_value(entry: dict[str, object], name: str) -> float | None:
+def entry_value(entry: dict[str, object], name: str, unit: str) -> float | None:
     for metric in entry["metrics"]:
-        if metric["name"] == name:
+        if metric["name"] == name and metric["unit"] == unit:
             return metric["value"]
     return None
 
@@ -176,7 +177,7 @@ def render_chart_section(
         datasets.append(
             {
                 "label": name.rpartition("/")[2] or name,
-                "data": [entry_value(entry, name) for entry in history],
+                "data": [entry_value(entry, name, unit) for entry in history],
                 "borderColor": color,
                 "backgroundColor": color,
                 "fill": False,
@@ -276,7 +277,7 @@ def render_metric_table_rows(
     """
     rows = []
     for name in names:
-        value = entry_value(entry, name)
+        value = entry_value(entry, name, unit)
         if value is None:
             continue
         label = name.rpartition("/")[2] or name
