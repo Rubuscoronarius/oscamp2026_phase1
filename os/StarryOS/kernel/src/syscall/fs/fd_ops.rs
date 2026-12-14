@@ -22,6 +22,7 @@ use crate::{
     mm::{VmMutPtr, VmPtr, vm_load, vm_load_path_string},
     pseudofs::{cgroup::bind_opened_control, dev::tty, proc::ProcFdLink},
     sync::RawSpinRwLock,
+    task::Cred,
 };
 
 /// Convert open flags to [`OpenOptions`].
@@ -80,6 +81,7 @@ fn add_to_fd(
     current: &crate::task::UserTaskRef,
     result: OpenResult,
     flags: u32,
+    cred: &Arc<Cred>,
 ) -> StarryResult<i32> {
     let mut controlling_terminal = None;
     let f: Arc<dyn FileLike> = match result {
@@ -129,7 +131,7 @@ fn add_to_fd(
                 }
                 Arc::new(File::new_device(file, flags, device)?)
             } else {
-                Arc::new(File::new(bind_opened_control(current, file), flags)?)
+                Arc::new(File::new(bind_opened_control(current, file, cred), flags)?)
             }
         }
         OpenResult::Dir(dir) => Arc::new(Directory::new(dir, flags)?),
@@ -359,10 +361,10 @@ pub fn sys_openat(
         )
     })?;
     let fd = match result {
-        ControlFlow::Continue(opened) => add_to_fd(current, opened, uflags)?,
+        ControlFlow::Continue(opened) => add_to_fd(current, opened, uflags, &cred)?,
         ControlFlow::Break(ProcOpen::Location(location)) => {
             let opened = options.open_loc_with_credentials(location, &mutation_cred)?;
-            add_to_fd(current, opened, uflags)?
+            add_to_fd(current, opened, uflags, &cred)?
         }
         ControlFlow::Break(ProcOpen::Pipe(pipe)) => reopen_proc_pipe(pipe.as_ref(), uflags)?,
     };
@@ -479,7 +481,7 @@ pub fn sys_openat2(
         let fs = fs.with_current_dir(parent)?;
         Ok(options.open_with_credentials(&fs, name.as_ref(), &mutation_cred)?)
     })?;
-    add_to_fd(current, result, flags as u32).map(|fd| fd as isize)
+    add_to_fd(current, result, flags as u32, &cred).map(|fd| fd as isize)
 }
 
 /// Open a file by `filename` and insert it into the file descriptor table.

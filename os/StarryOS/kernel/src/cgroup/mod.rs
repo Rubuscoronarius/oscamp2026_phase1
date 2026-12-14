@@ -5,10 +5,12 @@ use core::fmt::Write;
 
 use ax_cgroup::{CgroupChildKind, CgroupError, CgroupForkGuard, CgroupNode, ProcessId};
 pub use ax_cgroup::{relative_path, root};
+use axfs_ng_vfs::NodePermission;
 
 use crate::{
     StarryError,
-    task::{PidIdentity, PidIdentityId, PidView, ProcessData, Tgid, TgidNumber, UserTaskRef},
+    syscall::PosixCredPolicy,
+    task::{Cred, PidIdentity, PidIdentityId, PidView, ProcessData, Tgid, TgidNumber, UserTaskRef},
 };
 
 const INTERFACE_FILES: [&str; 7] = [
@@ -104,11 +106,12 @@ pub fn subtree_control_text(node: &CgroupNode) -> String {
     text
 }
 
-pub fn write_procs(
+pub(crate) fn write_procs(
     current: &UserTaskRef,
     node: Arc<CgroupNode>,
     data: &[u8],
-    delegation_root: Option<&CgroupNode>,
+    scopes: &[&CgroupNode],
+    opener_cred: &Cred,
 ) -> Result<(), StarryError> {
     let local_pid = core::str::from_utf8(data)
         .map_err(|_| StarryError::InvalidInput)?
@@ -124,7 +127,14 @@ pub fn write_procs(
     identity
         .live_data()
         .ok_or(StarryError::NoSuchProcess)?
-        .migrate_cgroup(node, delegation_root)
+        .migrate_cgroup(node, scopes, |ancestor| {
+            let permissions = ancestor.procs_permissions();
+            PosixCredPolicy(opener_cred).can_write_regular(
+                permissions.uid,
+                permissions.gid,
+                NodePermission::from_bits_truncate(permissions.mode),
+            )
+        })
         .map_err(StarryError::from)
 }
 

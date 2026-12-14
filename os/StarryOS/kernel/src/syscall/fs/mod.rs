@@ -24,15 +24,27 @@ pub(crate) struct PosixCredPolicy<'a>(pub(crate) &'a Cred);
 
 impl PosixCredPolicy<'_> {
     fn mode_for(&self, metadata: &Metadata) -> NodePermission {
+        self.mode_for_ids(metadata.uid, metadata.gid, metadata.mode)
+    }
+
+    fn mode_for_ids(&self, uid: u32, gid: u32, mode: NodePermission) -> NodePermission {
         let cred = self.0;
-        let shift = if cred.fsuid == metadata.uid {
+        let shift = if cred.fsuid == uid {
             6
-        } else if cred.fsgid == metadata.gid || cred.groups.contains(&metadata.gid) {
+        } else if cred.fsgid == gid || cred.groups.contains(&gid) {
             3
         } else {
             0
         };
-        NodePermission::from_bits_truncate(metadata.mode.bits() >> shift)
+        NodePermission::from_bits_truncate(mode.bits() >> shift)
+    }
+
+    /// Check MAY_WRITE for a regular inode using an authoritative DAC snapshot.
+    pub(crate) fn can_write_regular(&self, uid: u32, gid: u32, mode: NodePermission) -> bool {
+        self.0.has_cap_dac_override()
+            || self
+                .mode_for_ids(uid, gid, mode)
+                .contains(NodePermission::OTHER_WRITE)
     }
 }
 
@@ -90,6 +102,48 @@ impl AccessPolicy for PosixCredPolicy<'_> {
         } else {
             Ok(())
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use alloc::sync::Arc;
+
+    use super::*;
+
+    #[cfg_attr(axtest, axtest::axtest)]
+    #[cfg_attr(not(axtest), test)]
+    fn regular_write_respects_filesystem_identity_and_permission_class() {
+        let mut cred = Cred::root();
+        cred.fsuid = 123;
+        cred.fsgid = 456;
+        cred.groups = Arc::from([789]);
+        cred.cap_effective = 0;
+
+        for (uid, gid, mode, expected) in [
+            (123, 789, 0o020, false), // Owner class takes precedence over group.
+            (123, 111, 0o200, true),
+            (111, 456, 0o020, true),
+            (111, 789, 0o020, true),
+            (111, 789, 0o002, false), // Group class takes precedence over other.
+            (111, 222, 0o002, true),
+            (0, 0, 0o600, false), // Real / effective UID is not FSUID.
+        ] {
+            assert_eq!(
+                PosixCredPolicy(&cred).can_write_regular(
+                    uid,
+                    gid,
+                    NodePermission::from_bits_truncate(mode),
+                ),
+                expected,
+                "uid={uid} gid={gid} mode={mode:o}",
+            );
+        }
+        assert!(PosixCredPolicy(&Cred::root()).can_write_regular(
+            111,
+            222,
+            NodePermission::empty()
+        ));
     }
 }
 
